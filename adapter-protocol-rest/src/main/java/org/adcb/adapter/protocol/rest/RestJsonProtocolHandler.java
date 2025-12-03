@@ -184,30 +184,34 @@ public class RestJsonProtocolHandler implements ProtocolHandler {
                 : null;
     }*/
 
-    // Applies response template then parses JSON to Object
-    private Object renderResponse(ServiceMetadata cfg, String respStr) throws Exception {
-        if (respStr == null || respStr.isBlank()) {
-            return null;
+    // Applies response template then wraps in StandardResponse
+    private StandardResponse<Object> renderResponse(ServiceMetadata cfg, String respStr) throws Exception {
+        Object payload = null;
+
+        if (respStr != null && !respStr.isBlank()) {
+            @SuppressWarnings("unchecked")
+            Map<String,Object> ctx = objectMapper.readValue(respStr, Map.class);
+
+            ctx.put("currentTimeISO", java.time.LocalDateTime.now().toString());
+            ctx.put("systemName", "ADCB_ADAPTER");
+            ctx.put("version", "1.0");
+
+            if (cfg.getResponseTemplate() != null) {
+                String templated = templateService.process(cfg.getResponseTemplate(), ctx);
+                payload = objectMapper.readValue(templated, Object.class);
+            } else {
+                payload = ctx;
+            }
         }
 
-        // 1. Parse downstream JSON into a flat Map context
-        @SuppressWarnings("unchecked")
-        Map<String,Object> ctx = objectMapper.readValue(respStr, Map.class);
-
-        // 2. Enrich context with system variables for template usage
-        ctx.put("currentTimeISO", java.time.LocalDateTime.now().toString());
-        ctx.put("systemName", "ADCB_ADAPTER");
-        ctx.put("version", "1.0");
-
-        // 3. Apply Freemarker template if configured
-        if (cfg.getResponseTemplate() != null) {
-            String templated = templateService.process(cfg.getResponseTemplate(), ctx);
-            // 4. Parse the templated JSON into a Java object
-            return objectMapper.readValue(templated, Object.class);
-        }
-
-        // 5. No template: return the full parsed Map
-        return ctx;
+        return StandardResponse.<Object>builder()
+                .success(true)
+                .status(ResponseStatus.SUCCESS)
+                .payload(payload)
+                .serviceName(cfg.getServiceName())
+                .protocol("REST_JSON")
+                .timestamp(LocalDateTime.now())
+                .build();
     }
 
 

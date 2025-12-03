@@ -207,24 +207,18 @@ public class SoapProtocolHandler implements ProtocolHandler {
     }
 
     /**
-     * Processes SOAP XML response into structured Java object.
-     *
-     * <p>Processing steps:
-     * 1. Parse XML response into nested Map structure
-     * 2. Validate returnCode and extract error details from header
-     * 3. Return error response if returnCode != 0
-     * 4. Flatten/normalize the XML structure for template access
-     * 5. Add system variables for template processing
-     * 6. Apply JSON response template to extract needed fields
-     * 7. Parse final JSON into Java object
-     *
-     * @param config           Service configuration with response template
-     * @param soapXmlResponse  Raw SOAP XML response string
-     * @return Processed object ready for StandardResponse payload
+     * Processes SOAP XML response into StandardResponse.
      */
-    private Object processSoapResponse(ServiceMetadata config, String soapXmlResponse) throws Exception {
+    private StandardResponse<Object> processSoapResponse(ServiceMetadata config, String soapXmlResponse) throws Exception {
         if (soapXmlResponse == null || soapXmlResponse.trim().isEmpty()) {
-            return null;
+            return StandardResponse.<Object>builder()
+                    .success(true)
+                    .status(ResponseStatus.SUCCESS)
+                    .payload(null)
+                    .serviceName(config.getServiceName())
+                    .protocol("SOAP")
+                    .timestamp(LocalDateTime.now())
+                    .build();
         }
 
         // 1. Parse SOAP XML into nested Map structure
@@ -238,29 +232,40 @@ public class SoapProtocolHandler implements ProtocolHandler {
             return errorResponse;
         }
 
+        Object payload;
+
         // 3. No response template: return complete parsed XML structure
         if (config.getResponseTemplate() == null || config.getResponseTemplate().trim().isEmpty()) {
             log.debug("No response template configured, returning complete parsed XML");
-            return xmlMap;
+            payload = xmlMap;
+        } else {
+            // 4. Extract SOAP Body content for template processing
+            Map<String, Object> templateContext = extractSoapBody(xmlMap);
+            log.debug("Extracted template context: {}", templateContext);
+
+            // 5. Add system variables for template processing
+            templateContext.put("currentTimeISO", LocalDateTime.now().toString());
+            templateContext.put("systemName", "ADCB_ADAPTER");
+            templateContext.put("version", "1.0");
+
+            log.debug("SOAP template context keys: {}", templateContext.keySet());
+
+            // 6. Apply JSON response template
+            String jsonResponse = templateService.process(config.getResponseTemplate(), templateContext);
+            log.debug("Templated JSON response: {}", jsonResponse);
+
+            // 7. Parse templated JSON into Java object
+            payload = objectMapper.readValue(jsonResponse, Object.class);
         }
 
-        // 4. Extract SOAP Body content for template processing
-        Map<String, Object> templateContext = extractSoapBody(xmlMap);
-        log.debug("Extracted template context: {}", templateContext);
-
-        // 5. Add system variables for template processing
-        templateContext.put("currentTimeISO", LocalDateTime.now().toString());
-        templateContext.put("systemName", "ADCB_ADAPTER");
-        templateContext.put("version", "1.0");
-
-        log.debug("SOAP template context keys: {}", templateContext.keySet());
-
-        // 6. Apply JSON response template
-        String jsonResponse = templateService.process(config.getResponseTemplate(), templateContext);
-        log.debug("Templated JSON response: {}", jsonResponse);
-
-        // 7. Parse templated JSON into Java object
-        return objectMapper.readValue(jsonResponse, Object.class);
+        return StandardResponse.<Object>builder()
+                .success(true)
+                .status(ResponseStatus.SUCCESS)
+                .payload(payload)
+                .serviceName(config.getServiceName())
+                .protocol("SOAP")
+                .timestamp(LocalDateTime.now())
+                .build();
     }
 
     /**
